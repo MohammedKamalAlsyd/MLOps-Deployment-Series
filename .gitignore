@@ -1,0 +1,45 @@
+# Video Production, Montage & Recording Assets (NEVER push to GitHub)
+video-production/
+_preview_frames/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.aac
+
+# Large Model Weights & Caches (stored in S3 / HuggingFace Hub, NOT Git!)
+local_model/
+models/
+*.safetensors
+*.bin
+*.pt
+*.onnx
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+aws-credentials*
+
+# Pulumi local state
+Pulumi.*.yaml.bak
+.pulumi/
+
+# OS, Editor & Personal Notes
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+Instructor_Playbook*.docx
+*.docx

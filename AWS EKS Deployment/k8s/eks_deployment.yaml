@@ -1,0 +1,108 @@
+# =============================================================================
+# Amazon EKS Deployment — Real Transformer LLM with Decoupled S3 Model Weights
+# =============================================================================
+# How weights reach the Pod WITHOUT bloating the Docker image:
+#   1. `initContainers[0]` (model-loader) runs `aws s3 sync` using your EKS Node
+#      IAM Role / IRSA and downloads Transformer weights into `/models` (emptyDir).
+#   2. `containers[0]` (transformer-api) mounts `/models` read-only and serves
+#      FastAPI on port 8000 with startupProbe + readinessProbe on `/health`.
+#
+# Before applying:
+#   - Replace <AWS_ACCOUNT_ID> with your AWS Account ID (ECR image URI)
+#   - Replace <YOUR_S3_BUCKET> with the S3 bucket holding `models/flan-t5-small/`
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transformer-api
+  labels:
+    app: transformer-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: transformer-api
+  template:
+    metadata:
+      labels:
+        app: transformer-api
+    spec:
+      # Shared in-pod storage written by InitContainer and mounted read-only by FastAPI
+      # (For 7B+ LLMs, swap emptyDir for an Amazon EFS / S3 Mountpoint CSI PVC!)
+      volumes:
+        - name: model-storage
+          emptyDir: {}
+
+      initContainers:
+        - name: model-loader
+          image: amazon/aws-cli:2.17.0
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              echo "Syncing Transformer weights from S3 into /models..."
+              aws s3 sync s3://<YOUR_S3_BUCKET>/models/flan-t5-small /models
+              ls -lh /models
+          volumeMounts:
+            - name: model-storage
+              mountPath: /models
+
+      containers:
+        - name: transformer-api
+          image: <AWS_ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/transformer-api:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: MODEL_ID
+              value: "google/flan-t5-small"
+            - name: MODEL_TASK
+              value: "auto"
+            - name: MODEL_DIR
+              value: "/models"
+          volumeMounts:
+            - name: model-storage
+              mountPath: /models
+              readOnly: true
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "1500m"
+              memory: "2Gi"
+          # Give Transformer weights time to load into RAM before liveness/readiness checks run
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transformer-svc
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  # Keep for EKS Auto Mode; remove if using a standard cluster with AWS Load Balancer Controller
+  loadBalancerClass: eks.amazonaws.com/nlb
+  selector:
+    app: transformer-api
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
